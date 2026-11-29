@@ -563,30 +563,40 @@ public class BookingService {
         // 4. Already cancelled
         if (booking.getStatus() == BookingStatus.CANCELLED) {
 
-                throw new RuntimeException(
-                        "Booking is already cancelled");
+                throw new BookingException(
+        "Booking is already cancelled");
         }
 
         // 5. Expired booking cannot be cancelled
         if (booking.getStatus() == BookingStatus.EXPIRED) {
 
-                throw new RuntimeException(
+                throw new BookingException(
                         "Expired booking cannot be cancelled");
         }
 
         // 6. Completed booking cannot be cancelled
         if (booking.getStatus() == BookingStatus.COMPLETED) {
 
-                throw new RuntimeException(
+                throw new BookingException(
                         "Completed booking cannot be cancelled");
         }
 
         LocalDateTime now = LocalDateTime.now();
 
+        // Reject cancellation when the pending payment has expired.
+        if (booking.getStatus() == BookingStatus.PENDING &&
+                (booking.getPaymentExpiresAt() == null ||
+                        !booking.getPaymentExpiresAt().isAfter(now))) {
+
+        throw new BookingException(
+                "Expired booking cannot be cancelled"
+        );
+        }
+
         // 7. Cancellation after booking start is not allowed
         if (!now.isBefore(booking.getStartTime())) {
 
-                throw new RuntimeException(
+                throw new BookingException(
                         "Booking cannot be cancelled after the start time");
         }
 
@@ -601,6 +611,7 @@ public class BookingService {
 
                 booking.setStatus(BookingStatus.CANCELLED);
                 booking.setPaymentStatus(PaymentStatus.CANCELLED);
+                booking.setPaymentExpiresAt(null);
 
                 booking.setCancellationCharge(BigDecimal.ZERO);
                 booking.setRefundAmount(BigDecimal.ZERO);
@@ -698,7 +709,7 @@ public class BookingService {
                 return bookingRepository.save(booking);
         }
 
-        throw new RuntimeException(
+        throw new BookingException(
                 "Booking cannot be cancelled in its current state");
         }
 

@@ -1,6 +1,7 @@
 package com.example.Ev_Station_Backend.Service.booking;
 
-import com.example.Ev_Station_Backend.exception.BookingException;
+import com.example.Ev_Station_Backend.exception.ResourceNotFoundException;
+import org.springframework.security.access.AccessDeniedException;
 import com.example.Ev_Station_Backend.Repository.BookingRepository;
 import com.example.Ev_Station_Backend.Repository.UserRepository;
 import com.example.Ev_Station_Backend.dto.booking.BookingHistoryResponse;
@@ -9,6 +10,9 @@ import com.example.Ev_Station_Backend.entity.User;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+
+import com.example.Ev_Station_Backend.Enum.BookingStatus;
+import java.time.LocalDateTime;
 
 import java.util.List;
 
@@ -39,24 +43,26 @@ public class BookingHistoryService {
                 .toList();
     }
 
-    public BookingHistoryResponse getBookingById(Long bookingId) {
+        public BookingHistoryResponse getBookingById(Long bookingId) {
 
         User currentUser = getCurrentUser();
 
         Booking booking = bookingRepository.findById(bookingId)
                 .orElseThrow(() ->
-                        new BookingException("Booking not found")
+                        new ResourceNotFoundException(
+                                "Booking not found"
+                        )
                 );
 
+        // Ensure the authenticated user owns the booking.
         if (!booking.getUser().getId().equals(currentUser.getId())) {
-            throw new BookingException(
-                    "You are not allowed to view this booking"
-            );
+                throw new AccessDeniedException(
+                        "You are not allowed to view this booking"
+                );
         }
 
         return mapToBookingHistoryResponse(booking);
-    }
-
+        }
     private BookingHistoryResponse mapToBookingHistoryResponse(
             Booking booking) {
 
@@ -133,8 +139,18 @@ public class BookingHistoryService {
                 booking.getFinalAmount()
         );
 
-        // Status
-        response.setStatus(booking.getStatus());
+        // Resolve the effective booking status for expired payments.
+        BookingStatus effectiveStatus = booking.getStatus();
+
+        if (effectiveStatus == BookingStatus.PENDING &&
+                (booking.getPaymentExpiresAt() == null ||
+                        !booking.getPaymentExpiresAt()
+                                .isAfter(LocalDateTime.now()))) {
+
+        effectiveStatus = BookingStatus.EXPIRED;
+        }
+
+        response.setStatus(effectiveStatus);
         response.setPaymentStatus(booking.getPaymentStatus());
 
         // Cancellation details
