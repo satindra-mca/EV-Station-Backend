@@ -95,6 +95,51 @@ public class BookingService {
                 .orElseThrow(() ->
                         new RuntimeException("User not found"));
     }
+
+        /**
+         * Locks the connector and booking in a consistent order
+         * before changing the booking state.
+         *
+         * Must be called within an active transaction.
+         */
+        private Booking getLockedBooking(
+                Long bookingId,
+                User currentUser) {
+
+        Long connectorId = bookingRepository
+                .findConnectorIdByBookingId(bookingId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Booking not found"
+                        )
+                );
+
+        connectorRepository.findByIdForUpdate(connectorId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Connector not found"
+                        )
+                );
+
+        Booking booking = bookingRepository
+                .findByIdForUpdate(bookingId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Booking not found"
+                        )
+                );
+
+        if (!booking.getUser().getId()
+                .equals(currentUser.getId())) {
+
+                throw new AccessDeniedException(
+                        "You are not allowed to access this booking"
+                );
+        }
+
+        return booking;
+        }
+
         /**
          * Validates the requested booking time range.
          */
@@ -500,24 +545,20 @@ public class BookingService {
         return bookingRepository.save(booking);
         }
 
+        @Transactional(isolation = Isolation.READ_COMMITTED)
         public Booking cancelBooking(
                 Long bookingId,
                 String reason) {
 
-        // 1. Get currently logged-in user
+        // 1. Retrieve the authenticated user.
         User currentUser = getCurrentUser();
 
-        // 2. Find booking
-        Booking booking = bookingRepository.findById(bookingId)
-                .orElseThrow(() ->
-                        new RuntimeException("Booking not found"));
-
-        // 3. Check booking ownership
-        if (!booking.getUser().getId().equals(currentUser.getId())) {
-
-                throw new RuntimeException(
-                        "You are not allowed to cancel this booking");
-        }
+        // 2. Acquire connector and booking locks
+        // and validate booking ownership.
+        Booking booking = getLockedBooking(
+                bookingId,
+                currentUser
+        );
 
         // 4. Already cancelled
         if (booking.getStatus() == BookingStatus.CANCELLED) {
@@ -661,56 +702,125 @@ public class BookingService {
                 "Booking cannot be cancelled in its current state");
         }
 
-        public Booking confirmPayment(Long bookingId, PaymentRequest request) {
+        /**
+         * Confirms a simulated advance payment for the academic MVP.
+         *
+         * This method does not process or verify real-world
+         * financial transactions.
+         */
+        @Transactional(isolation = Isolation.READ_COMMITTED)
+        public Booking confirmPayment(
+                Long bookingId,
+                PaymentRequest request) {
 
-                        User currentUser = getCurrentUser();
+        // 1. Retrieve the authenticated user.
+        User currentUser = getCurrentUser();
 
-                Booking booking = bookingRepository.findById(bookingId)
-                        .orElseThrow(() ->
-                                new ResourceNotFoundException("Booking not found"));
+        // 2. Acquire connector and booking locks.
+        Booking booking = getLockedBooking(
+                bookingId,
+                currentUser
+        );
 
-                if (!booking.getUser().getId().equals(currentUser.getId())) {
-                throw new AccessDeniedException(
-                        "You are not allowed to confirm payment for this booking");
-                }
+        // 3. Validate the requested payment amount.
+        if (request == null
+                || request.getAmount() == null
+                || request.getAmount()
+                        .compareTo(BigDecimal.ZERO) <= 0) {
 
-                if (booking.getStatus() == BookingStatus.CANCELLED) {
-                throw new BookingException("Booking is cancelled");
-                }
+                throw new BookingException(
+                        "Payment amount must be greater than zero"
+                );
+        }
 
-                if (booking.getStatus() == BookingStatus.EXPIRED) {
-                throw new BookingException("Booking payment has expired");
-                }
+        // 4. Validate the authoritative advance amount.
+        BigDecimal requiredAdvance =
+                booking.getAdvanceAmount();
 
-                if (booking.getPaymentStatus() == PaymentStatus.PAID) {
-                throw new BookingException("Payment is already confirmed");
-                }
-                LocalDateTime now = LocalDateTime.now();
+        if (requiredAdvance == null
+                || requiredAdvance
+                        .compareTo(BigDecimal.ZERO) <= 0) {
 
-                if (booking.getPaymentExpiresAt() != null &&
-                        booking.getPaymentExpiresAt().isBefore(now)) {
+                throw new BookingException(
+                        "Booking has an invalid advance amount"
+                );
+        }
 
-                        booking.setStatus(BookingStatus.EXPIRED);
-                        booking.setPaymentStatus(PaymentStatus.FAILED);
+        if (request.getAmount()
+                .compareTo(requiredAdvance) != 0) {
 
-                        return bookingRepository.save(booking);
-                }
+                throw new BookingException(
+                        "Incorrect advance payment amount. "
+                                + "Required amount: "
+                                + requiredAdvance
+                );
+        }
 
-                BigDecimal requiredAdvance = booking.getAdvanceAmount();
+        // 5. Handle repeated successful payment requests.
+        if (booking.getStatus() == BookingStatus.CONFIRMED
+                && booking.getPaymentStatus()
+                        == PaymentStatus.PAID) {
 
-                if (request.getAmount() == null) {
-                        throw new RuntimeException("Payment amount is required");
-                }
+                return booking;
+        }
 
-                if (request.getAmount().compareTo(requiredAdvance) != 0) {
-                        throw new BookingException("Incorrect advance payment amount. Required amount: "+ requiredAdvance);
-                }
+        // 6. Reject cancelled bookings.
+        if (booking.getStatus() == BookingStatus.CANCELLED) {
 
-                booking.setPaymentStatus(PaymentStatus.PAID);
-                booking.setStatus(BookingStatus.CONFIRMED);
-                booking.setPaymentExpiresAt(null);
+                throw new BookingException(
+                        "Booking is cancelled"
+                );
+        }
 
-                return bookingRepository.save(booking);
+        // 7. Reject expired bookings.
+        if (booking.getStatus() == BookingStatus.EXPIRED) {
+
+                throw new BookingException(
+                        "Booking payment has expired"
+                );
+        }
+
+        // 8. Allow only a valid pending state transition.
+        if (booking.getStatus() != BookingStatus.PENDING
+                || booking.getPaymentStatus()
+                        != PaymentStatus.PENDING) {
+
+                throw new BookingException(
+                        "Booking is not eligible for payment"
+                );
+        }
+
+        // 9. Retrieve the current time after acquiring locks.
+        LocalDateTime now = LocalDateTime.now();
+
+        // 10. Validate payment expiry.
+        LocalDateTime paymentExpiresAt =
+                booking.getPaymentExpiresAt();
+
+        if (paymentExpiresAt == null
+                || !paymentExpiresAt.isAfter(now)) {
+
+                throw new BookingException(
+                        "Booking payment has expired"
+                );
+        }
+
+        // 11. Reject payment after the booking has started.
+        if (!booking.getStartTime().isAfter(now)) {
+
+                throw new BookingException(
+                        "Payment cannot be confirmed "
+                                + "after the booking start time"
+                );
+        }
+
+        // 12. Confirm the simulated advance payment.
+        booking.setPaymentStatus(PaymentStatus.PAID);
+        booking.setStatus(BookingStatus.CONFIRMED);
+        booking.setPaymentExpiresAt(null);
+
+        // 13. Persist the confirmed booking.
+        return bookingRepository.save(booking);
         }
 }
 
