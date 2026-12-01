@@ -1,6 +1,7 @@
 
 package com.example.Ev_Station_Backend.exception;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
@@ -155,6 +156,27 @@ public class GlobalExceptionHandler {
         return new ResponseEntity<>(
                 response,
                 HttpStatus.FORBIDDEN
+        );
+    }
+
+    // 409 - Database unique/constraint conflict
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<Map<String, Object>> handleDataIntegrityViolation(
+            DataIntegrityViolationException ex) {
+
+        Map<String, Object> response = new HashMap<>();
+
+        response.put("timestamp", LocalDateTime.now());
+        response.put("status", HttpStatus.CONFLICT.value());
+        response.put("error", "Conflict");
+        response.put(
+                "message",
+                "Request conflicts with existing data"
+        );
+
+        return new ResponseEntity<>(
+                response,
+                HttpStatus.CONFLICT
         );
     }
 

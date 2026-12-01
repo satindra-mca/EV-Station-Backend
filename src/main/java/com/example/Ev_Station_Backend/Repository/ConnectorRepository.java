@@ -17,11 +17,26 @@ public interface ConnectorRepository extends JpaRepository<Connector, Long> {
     );
 
     List<Connector> findAllByChargerChargingStationId(Long stationId);
+
     List<Connector> findAllByChargerId(Long chargerId);
+
+    // Count actual connectors assigned to a charger
+    long countByChargerId(Long chargerId);
+
+    boolean existsByChargerIdAndConnectorNumber(
+            Long chargerId,
+            Integer connectorNumber
+    );
+
+    boolean existsByChargerIdAndConnectorNumberAndIdNot(
+            Long chargerId,
+            Integer connectorNumber,
+            Long id
+    );
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT c FROM Connector c WHERE c.id = :connectorId")
     Optional<Connector> findByIdForUpdate(
             @Param("connectorId") Long connectorId
-);
+    );
 }

@@ -7,6 +7,7 @@ import com.example.Ev_Station_Backend.dto.booking.BookingHistoryResponse;
 import com.example.Ev_Station_Backend.entity.Booking;
 import com.example.Ev_Station_Backend.entity.ChargingStation;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -25,6 +26,7 @@ public class OwnerBookingService {
         this.chargingStationService = chargingStationService;
     }
 
+    @Transactional(readOnly = true)
     public List<BookingHistoryResponse> getAllBookings(String email) {
         ChargingStation station =
                 chargingStationService.getOwnerStation(email);
@@ -37,10 +39,12 @@ public class OwnerBookingService {
         return mapBookings(bookings);
     }
 
+    @Transactional(readOnly = true)
     public List<BookingHistoryResponse> getTodayBookings(String email) {
         return getBookingsForDate(email, LocalDate.now());
     }
 
+    @Transactional(readOnly = true)
     public List<BookingHistoryResponse> getTomorrowBookings(String email) {
         return getBookingsForDate(email, LocalDate.now().plusDays(1));
     }

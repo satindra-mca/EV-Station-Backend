@@ -1,11 +1,24 @@
 package com.example.Ev_Station_Backend.dto.charger;
 
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+
 public class ChargerRequest {
 
+    @NotBlank(message = "Charger type is required")
     private String chargerType;
+
+    @NotBlank(message = "Charger rating is required")
     private String chargerRating;
+
+    @NotBlank(message = "Connector rating is required")
     private String connectorRating;
+
+    @NotNull(message = "Number of connectors is required")
+    @Positive(message = "Number of connectors must be greater than zero")
     private Integer noOfConnector;
+
     private Long chargingStationId;
 
     // Getters and Setters

@@ -74,7 +74,9 @@ public class ChargingStationService {
 
         User owner = userRepository.findByEmail(email)
                 .orElseThrow(() ->
-                        new RuntimeException("User not found"));
+                        new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Owner account not found"));
 
         if (owner.getRole() != Role.OWNER) {
             throw new AccessDeniedException(

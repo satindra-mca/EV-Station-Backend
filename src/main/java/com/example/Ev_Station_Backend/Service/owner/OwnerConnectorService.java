@@ -18,11 +18,22 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.transaction.annotation.Isolation;
 
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 @Service
 public class OwnerConnectorService {
+
+    private static final Set<String> SUPPORTED_STATUSES = Set.of(
+            "AVAILABLE",
+            "OCCUPIED",
+            "MAINTENANCE",
+            "INACTIVE",
+            "OUT_OF_SERVICE"
+    );
 
     private final ConnectorRepository connectorRepository;
     private final ChargerRepository chargerRepository;
@@ -60,47 +71,115 @@ public class OwnerConnectorService {
             String email, Long connectorId) {
 
         ChargingStation station = getOwnerStation(email);
-        Connector connector = getOwnedConnector(connectorId, station);
+        Connector connector = getOwnedConnectorForUpdate(connectorId, station);
 
         return convertToResponse(connector);
     }
 
-    @Transactional
-    public OwnerConnectorResponse createConnector(
-            String email, ConnectorRequest request) {
+        // Create a connector within the owner's assigned station
+        @Transactional(isolation = Isolation.READ_COMMITTED)
+        public OwnerConnectorResponse createConnector(
+                String email, ConnectorRequest request) {
 
         ChargingStation station = getOwnerStation(email);
-        Charger charger = getOwnedCharger(request.getChargerId(), station);
+
+        Integer connectorNumber = validateConnectorNumber(
+                request.getConnectorNumber()
+        );
+
+        String normalizedStatus = validateAndNormalizeStatus(
+                request.getStatus()
+        );
+
+        // Lock the charger and verify station ownership
+        Charger charger = getOwnedChargerForUpdate(
+                request.getChargerId(), station
+        );
+
+        // Prevent duplicate connector numbers within the same charger
+        if (connectorRepository.existsByChargerIdAndConnectorNumber(
+                charger.getId(), connectorNumber)) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Connector number already exists for this charger"
+                );
+        }
+
+        validateChargerCapacity(charger);
 
         Connector connector = new Connector();
-        connector.setConnectorNumber(request.getConnectorNumber());
-        connector.setStatus(request.getStatus());
+        connector.setConnectorNumber(connectorNumber);
+        connector.setStatus(normalizedStatus);
         connector.setCharger(charger);
 
         Connector savedConnector = connectorRepository.save(connector);
 
         return convertToResponse(savedConnector);
-    }
-
-    @Transactional
-    public OwnerConnectorResponse updateConnector(
-            String email, Long connectorId, ConnectorRequest request) {
+        }
+        // Update a connector after verifying station ownership
+        @Transactional(isolation = Isolation.READ_COMMITTED)
+        public OwnerConnectorResponse updateConnector(
+                String email, Long connectorId, ConnectorRequest request) {
 
         ChargingStation station = getOwnerStation(email);
         Connector connector = getOwnedConnector(connectorId, station);
-        Charger charger = getOwnedCharger(request.getChargerId(), station);
 
-        connector.setConnectorNumber(request.getConnectorNumber());
-        connector.setStatus(request.getStatus());
+        Integer connectorNumber = validateConnectorNumber(
+                request.getConnectorNumber()
+        );
+
+        String normalizedStatus = validateAndNormalizeStatus(
+                request.getStatus()
+        );
+
+        Charger charger = getOwnedChargerForUpdate(
+                request.getChargerId(), station
+        );
+
+        Long currentChargerId = connector.getCharger().getId();
+
+        boolean isChangingCharger =
+                !currentChargerId.equals(charger.getId());
+
+        // Prevent connector reassignment when booking records exist
+        if (isChangingCharger
+                && bookingRepository.existsByConnectorId(connectorId)) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Cannot move connector to another charger because booking records exist"
+                );
+        }
+
+        // Prevent duplicate connector numbers, excluding the current connector
+        if (connectorRepository
+                .existsByChargerIdAndConnectorNumberAndIdNot(
+                        charger.getId(), connectorNumber, connectorId)) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Connector number already exists for this charger"
+                );
+        }
+
+        // Validate destination capacity only when changing the charger
+        if (isChangingCharger) {
+                validateChargerCapacity(charger);
+        }
+
+        connector.setConnectorNumber(connectorNumber);
+        connector.setStatus(normalizedStatus);
         connector.setCharger(charger);
 
         Connector updatedConnector = connectorRepository.save(connector);
 
         return convertToResponse(updatedConnector);
-    }
+        }
 
-    @Transactional
-    public void deleteConnector(String email, Long connectorId) {
+
+        @Transactional(isolation = Isolation.READ_COMMITTED)
+        public void deleteConnector(String email, Long connectorId) {
 
         ChargingStation station = getOwnerStation(email);
         Connector connector = getOwnedConnector(connectorId, station);
@@ -132,15 +211,66 @@ public class OwnerConnectorService {
                         "No charging station assigned to this owner"));
     }
 
-    private Charger getOwnedCharger(
-            Long chargerId, ChargingStation station) {
+        // Validate available connector capacity
+        private void validateChargerCapacity(Charger charger) {
 
-        if (chargerId == null) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Charger ID is required");
+        Integer declaredCapacity = charger.getNoOfConnector();
+
+        if (declaredCapacity == null || declaredCapacity <= 0) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Charger does not have a valid connector capacity"
+                );
         }
 
-        Charger charger = chargerRepository.findById(chargerId)
+        long actualConnectorCount =
+                connectorRepository.countByChargerId(charger.getId());
+
+        // Prevent adding connectors beyond the declared capacity
+        if (actualConnectorCount >= declaredCapacity) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Charger connector capacity is full. Maximum allowed: "
+                                + declaredCapacity
+                );
+        }
+        }
+
+    private Integer validateConnectorNumber(Integer connectorNumber) {
+        if (connectorNumber == null || connectorNumber <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Connector number must be greater than zero");
+        }
+        return connectorNumber;
+    }
+
+    private String validateAndNormalizeStatus(String status) {
+        if (status == null || status.trim().isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Connector status is required");
+        }
+        String normalized = status.trim().toUpperCase(Locale.ROOT);
+        if (!SUPPORTED_STATUSES.contains(normalized)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Unsupported connector status: " + status.trim());
+        }
+        return normalized;
+    }
+
+    private Charger getOwnedChargerForUpdate(
+            Long chargerId, ChargingStation station) {
+
+        if (chargerId == null || chargerId <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Valid charger ID is required");
+        }
+
+        Charger charger = chargerRepository.findByIdForUpdate(chargerId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Charger not found"));
 
@@ -175,6 +305,32 @@ public class OwnerConnectorService {
 
         return connector;
     }
+
+        // Lock the connector before modification and verify station ownership
+        private Connector getOwnedConnectorForUpdate(
+                Long connectorId, ChargingStation station) {
+
+        Connector connector = connectorRepository
+                .findByIdForUpdate(connectorId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Connector not found"
+                ));
+
+        if (connector.getCharger() == null
+                || connector.getCharger().getChargingStation() == null
+                || !station.getId().equals(
+                        connector.getCharger()
+                                .getChargingStation().getId())) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "You are not allowed to access this connector"
+                );
+        }
+
+        return connector;
+        }
 
     private OwnerConnectorResponse convertToResponse(
             Connector connector) {

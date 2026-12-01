@@ -15,6 +15,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import com.example.Ev_Station_Backend.Repository.ConnectorRepository;
+import org.springframework.transaction.annotation.Isolation;
 
 import java.util.List;
 
@@ -26,20 +28,23 @@ public class OwnerChargerService {
     private final UserRepository userRepository;
     private final BookingRepository bookingRepository;
     private final ChargerPricingService chargerPricingService;
+    private final ConnectorRepository connectorRepository;
 
-    public OwnerChargerService(
-            ChargerRepository chargerRepository,
-            ChargingStationRepository chargingStationRepository,
-            UserRepository userRepository,
-            BookingRepository bookingRepository,
-            ChargerPricingService chargerPricingService) {
+        public OwnerChargerService(
+                ChargerRepository chargerRepository,
+                ChargingStationRepository chargingStationRepository,
+                UserRepository userRepository,
+                BookingRepository bookingRepository,
+                ChargerPricingService chargerPricingService,
+                ConnectorRepository connectorRepository) {
 
         this.chargerRepository = chargerRepository;
         this.chargingStationRepository = chargingStationRepository;
         this.userRepository = userRepository;
         this.bookingRepository = bookingRepository;
         this.chargerPricingService = chargerPricingService;
-    }
+        this.connectorRepository = connectorRepository;
+        }
 
     // Get all chargers belonging to the logged-in owner's station
     @Transactional(readOnly = true)
@@ -73,15 +78,7 @@ public class OwnerChargerService {
         ChargingStation station = getOwnerStation(email);
 
         Charger charger = new Charger();
-        charger.setChargerType(request.getChargerType());
-        charger.setChargerRating(request.getChargerRating());
-        charger.setConnectorRating(request.getConnectorRating());
-        charger.setNoOfConnector(request.getNoOfConnector());
-        charger.setPricePerKwh(
-        chargerPricingService.getPricePerKwh(
-                request.getChargerType()
-        )
-);
+        applyChargerFields(charger, request);
 
         // Never trust a station ID supplied by the client
         charger.setChargingStation(station);
@@ -91,30 +88,85 @@ public class OwnerChargerService {
         return convertToResponse(savedCharger);
     }
 
-    // Update a charger only if it belongs to the owner's station
-    @Transactional
-    public ChargerResponse updateCharger(
-            String email,
-            Long chargerId,
-            ChargerRequest request) {
+        // Update a charger only if it belongs to the owner's station
+        // Use the latest committed connector count during capacity validation
+        @Transactional(isolation = Isolation.READ_COMMITTED)
+        public ChargerResponse updateCharger(
+                String email,
+                Long chargerId,
+                ChargerRequest request) {
 
         ChargingStation station = getOwnerStation(email);
-        Charger charger = getOwnedCharger(chargerId, station);
 
-        charger.setChargerType(request.getChargerType());
-        charger.setChargerRating(request.getChargerRating());
-        charger.setConnectorRating(request.getConnectorRating());
-        charger.setNoOfConnector(request.getNoOfConnector());
-        charger.setPricePerKwh(
-        chargerPricingService.getPricePerKwh(
-                request.getChargerType()
-        )
-);
+        Charger charger = getOwnedChargerForUpdate(
+                chargerId, station
+        );
 
-        // Keep the existing station assignment unchanged
+        applyChargerFields(charger, request);
+
+        long actualConnectorCount =
+                connectorRepository.countByChargerId(chargerId);
+
+        if (request.getNoOfConnector() < actualConnectorCount) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Charger capacity cannot be less than existing connector count: "
+                                + actualConnectorCount
+                );
+        }
+
         Charger updatedCharger = chargerRepository.save(charger);
 
         return convertToResponse(updatedCharger);
+        }
+
+    private void applyChargerFields(
+            Charger charger,
+            ChargerRequest request) {
+
+        String chargerType = request.getChargerType() == null
+                ? ""
+                : request.getChargerType().trim();
+        String chargerRating = request.getChargerRating() == null
+                ? ""
+                : request.getChargerRating().trim();
+        String connectorRating = request.getConnectorRating() == null
+                ? ""
+                : request.getConnectorRating().trim();
+
+        if (chargerType.isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Charger type is required"
+            );
+        }
+        if (chargerRating.isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Charger rating is required"
+            );
+        }
+        if (connectorRating.isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Connector rating is required"
+            );
+        }
+        if (request.getNoOfConnector() == null
+                || request.getNoOfConnector() <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Number of connectors must be greater than zero"
+            );
+        }
+
+        charger.setChargerType(chargerType);
+        charger.setChargerRating(chargerRating);
+        charger.setConnectorRating(connectorRating);
+        charger.setNoOfConnector(request.getNoOfConnector());
+        charger.setPricePerKwh(
+                chargerPricingService.getPricePerKwh(chargerType)
+        );
     }
 
     // Delete only when no booking references this charger's connectors
@@ -179,6 +231,30 @@ public class OwnerChargerService {
 
         return charger;
     }
+
+        // Lock a charger for modification and verify station ownership
+        private Charger getOwnedChargerForUpdate(
+                Long chargerId, ChargingStation station) {
+
+        Charger charger = chargerRepository
+                .findByIdForUpdate(chargerId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Charger not found"
+                ));
+
+        if (charger.getChargingStation() == null
+                || !station.getId().equals(
+                        charger.getChargingStation().getId())) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "You are not allowed to access this charger"
+                );
+        }
+
+        return charger;
+        }
 
     // Convert entity to response DTO
     private ChargerResponse convertToResponse(Charger charger) {
