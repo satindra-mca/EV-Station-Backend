@@ -1,6 +1,7 @@
 package com.example.Ev_Station_Backend.Controller.admin;
 
 import com.example.Ev_Station_Backend.Service.admin.AdminOwnerService;
+import com.example.Ev_Station_Backend.dto.admin.AdminOwnerResponse;
 import com.example.Ev_Station_Backend.dto.admin.OwnerCreateRequest;
 import com.example.Ev_Station_Backend.entity.User;
 
@@ -9,8 +10,8 @@ import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import com.example.Ev_Station_Backend.entity.ChargingStation;
 
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/admin/owners")
@@ -20,6 +21,11 @@ public class AdminOwnerController {
 
     public AdminOwnerController(AdminOwnerService adminOwnerService) {
         this.adminOwnerService = adminOwnerService;
+    }
+
+    @GetMapping
+    public ResponseEntity<List<AdminOwnerResponse>> getAllOwners() {
+        return ResponseEntity.ok(adminOwnerService.getAllOwners());
     }
 
     @PostMapping
@@ -42,16 +48,24 @@ public class AdminOwnerController {
     }
 
     @PutMapping("/{ownerId}/station/{stationId}")
-        public ResponseEntity<String> assignStationToOwner(
-                @PathVariable Long ownerId,
-                @PathVariable Long stationId) {
+    public ResponseEntity<String> assignStationToOwner(
+            @PathVariable Long ownerId,
+            @PathVariable Long stationId) {
 
         adminOwnerService.assignStationToOwner(ownerId, stationId);
 
         return ResponseEntity.ok(
                 "Charging station assigned to owner successfully"
         );
-        }
+    }
+
+    @DeleteMapping("/{ownerId}/station")
+    public ResponseEntity<Void> unassignStationFromOwner(
+            @PathVariable Long ownerId) {
+
+        adminOwnerService.unassignStationFromOwner(ownerId);
+        return ResponseEntity.noContent().build();
+    }
 
     public record OwnerResponse(
             Long id,
