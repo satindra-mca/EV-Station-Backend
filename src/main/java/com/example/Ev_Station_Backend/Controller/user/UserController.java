@@ -3,6 +3,7 @@ import com.example.Ev_Station_Backend.entity.User;
 import com.example.Ev_Station_Backend.Service.user.UserService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import com.example.Ev_Station_Backend.dto.user.UserCreateRequest;
 import com.example.Ev_Station_Backend.dto.user.UserResponse;
@@ -67,8 +68,14 @@ public class UserController {
 
     // Delete User
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteUser(@PathVariable Long id) {
-        userService.deleteUser(id);
+    public ResponseEntity<Void> deleteUser(
+            @PathVariable Long id,
+            Authentication authentication) {
+
+        String currentAdminEmail = authentication != null
+                ? authentication.getName()
+                : null;
+        userService.deleteUser(id, currentAdminEmail);
         return ResponseEntity.noContent().build();
     }
 }
