@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 
 @RestController
@@ -37,27 +38,27 @@ public class ChargerController {
     // Create Charger
     @PostMapping
     public ResponseEntity<ChargerResponse> createCharger(
-            @RequestBody ChargerRequest request) {
-
-        ChargingStation station =
-                chargingStationService.getStationById(
-                        request.getChargingStationId());
-
-        Charger charger = new Charger();
-
-        charger.setChargerType(request.getChargerType());
-        charger.setChargerRating(request.getChargerRating());
-        charger.setConnectorRating(request.getConnectorRating());
-        charger.setNoOfConnector(request.getNoOfConnector());
-        charger.setChargingStation(station);
+            @Valid @RequestBody ChargerRequest request) {
 
         Charger savedCharger =
-                chargerService.saveCharger(charger);
+                chargerService.createCharger(request);
 
         return new ResponseEntity<>(
                 convertToResponse(savedCharger),
                 HttpStatus.CREATED
         );
+    }
+
+    // Update Charger
+    @PutMapping("/{id}")
+    public ResponseEntity<ChargerResponse> updateCharger(
+            @PathVariable Long id,
+            @Valid @RequestBody ChargerRequest request) {
+
+        Charger updatedCharger =
+                chargerService.updateCharger(id, request);
+
+        return ResponseEntity.ok(convertToResponse(updatedCharger));
     }
 
         /**

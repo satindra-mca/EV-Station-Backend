@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 import com.example.Ev_Station_Backend.Service.charger.ChargerService;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 
 @RestController
@@ -32,30 +33,26 @@ public class ConnectorController {
 
     @PostMapping
     public ResponseEntity<ConnectorResponse> createConnector(
-            @RequestBody ConnectorRequest request) {
-
-        Connector connector = new Connector();
-
-        connector.setConnectorNumber(
-                request.getConnectorNumber()
-        );
-
-        connector.setStatus(
-                request.getStatus()
-        );
-
-        Charger charger = new Charger();
-        charger.setId(request.getChargerId());
-
-        connector.setCharger(charger);
+            @Valid @RequestBody ConnectorRequest request) {
 
         Connector savedConnector =
-                connectorService.saveConnector(connector);
+                connectorService.createConnector(request);
 
         return new ResponseEntity<>(
                 convertToResponse(savedConnector),
                 HttpStatus.CREATED
         );
+    }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<ConnectorResponse> updateConnector(
+            @PathVariable Long id,
+            @Valid @RequestBody ConnectorRequest request) {
+
+        Connector updatedConnector =
+                connectorService.updateConnector(id, request);
+
+        return ResponseEntity.ok(convertToResponse(updatedConnector));
     }
 
         /**
