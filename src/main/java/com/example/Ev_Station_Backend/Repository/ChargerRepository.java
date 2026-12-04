@@ -13,6 +13,7 @@ public interface ChargerRepository
 
     Optional<Charger> findByBeeSourceIndex(Long beeSourceIndex);
     List<Charger> findAllByChargingStationId(Long stationId);
+    boolean existsByChargingStationId(Long stationId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT c FROM Charger c WHERE c.id = :chargerId")

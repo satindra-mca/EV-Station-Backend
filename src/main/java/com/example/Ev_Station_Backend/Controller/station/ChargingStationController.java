@@ -4,11 +4,13 @@ import com.example.Ev_Station_Backend.dto.station.ChargingStationRequest;
 import com.example.Ev_Station_Backend.dto.station.ChargingStationResponse;
 import com.example.Ev_Station_Backend.entity.ChargingStation;
 import com.example.Ev_Station_Backend.Service.station.ChargingStationService;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Positive;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -27,24 +29,10 @@ public class ChargingStationController {
     // Create Station
     @PostMapping
     public ResponseEntity<ChargingStationResponse> createStation(
-            @RequestBody ChargingStationRequest request) {
-
-        ChargingStation station = new ChargingStation();
-
-        station.setCpoName(request.getCpoName());
-        station.setGovtPrivate(request.getGovtPrivate());
-        station.setState(request.getState());
-        station.setDistrict(request.getDistrict());
-        station.setCityVillage(request.getCityVillage());
-        station.setLocation(request.getLocation());
-        station.setLatitude(request.getLatitude());
-        station.setLongitude(request.getLongitude());
-        station.setSource(request.getSource());
-        station.setGooglePlaceId(request.getGooglePlaceId());
-        station.setStatus("ACTIVE");
+            @Valid @RequestBody ChargingStationRequest request) {
 
         ChargingStation savedStation =
-                chargingStationService.saveStation(station);
+                chargingStationService.createStation(request);
 
         return new ResponseEntity<>(
                 convertToResponse(savedStation),
@@ -52,8 +40,21 @@ public class ChargingStationController {
         );
     }
 
+    // Update Station
+    @PutMapping("/{id}")
+    public ResponseEntity<ChargingStationResponse> updateStation(
+            @PathVariable Long id,
+            @Valid @RequestBody ChargingStationRequest request) {
+
+        ChargingStation updatedStation =
+                chargingStationService.updateStation(id, request);
+
+        return ResponseEntity.ok(convertToResponse(updatedStation));
+    }
+
     // Get All Stations
     @GetMapping
+    @Transactional(readOnly = true)
     public ResponseEntity<List<ChargingStationResponse>> getAllStations() {
 
         List<ChargingStation> stations =
@@ -68,6 +69,7 @@ public class ChargingStationController {
 
     // Get Station By ID
     @GetMapping("/{id}")
+    @Transactional(readOnly = true)
     public ResponseEntity<ChargingStationResponse> getStationById(
             @PathVariable Long id) {
 
@@ -79,6 +81,7 @@ public class ChargingStationController {
 
     // Get Nearby Charging Stations
     @GetMapping("/nearby")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<ChargingStationResponse>> getNearbyStations(
             @RequestParam
             @DecimalMin(
@@ -139,24 +142,7 @@ public class ChargingStationController {
     // Entity → Response DTO
     private ChargingStationResponse convertToResponse(
             ChargingStation station) {
-
-        ChargingStationResponse response =
-                new ChargingStationResponse();
-
-        response.setId(station.getId());
-        response.setCpoName(station.getCpoName());
-        response.setGovtPrivate(station.getGovtPrivate());
-        response.setState(station.getState());
-        response.setDistrict(station.getDistrict());
-        response.setCityVillage(station.getCityVillage());
-        response.setLocation(station.getLocation());
-        response.setLatitude(station.getLatitude());
-        response.setLongitude(station.getLongitude());
-        response.setSource(station.getSource());
-        response.setGooglePlaceId(station.getGooglePlaceId());
-        response.setStatus(station.getStatus());
-
-        return response;
+        return ChargingStationService.toResponse(station);
     }
 }
 

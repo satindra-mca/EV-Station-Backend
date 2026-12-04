@@ -14,6 +14,8 @@ public class ChargingStationResponse {
     private String source;
     private String googlePlaceId;
     private String status;
+    private Long ownerId;
+    private String ownerName;
 
     // Getters and Setters
 
@@ -111,5 +113,21 @@ public class ChargingStationResponse {
 
     public void setStatus(String status) {
         this.status = status;
+    }
+
+    public Long getOwnerId() {
+        return ownerId;
+    }
+
+    public void setOwnerId(Long ownerId) {
+        this.ownerId = ownerId;
+    }
+
+    public String getOwnerName() {
+        return ownerName;
+    }
+
+    public void setOwnerName(String ownerName) {
+        this.ownerName = ownerName;
     }
 }
