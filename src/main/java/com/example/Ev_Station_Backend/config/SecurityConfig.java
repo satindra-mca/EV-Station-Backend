@@ -130,7 +130,7 @@ public class SecurityConfig {
                 // Admin-only BEE import
                 .requestMatchers(
                         HttpMethod.POST,
-                        "/api/import/bee"
+                        "/api/import/**"
                 ).hasRole("ADMIN")
 
                         .anyRequest().authenticated()
